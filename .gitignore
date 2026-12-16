@@ -1,0 +1,44 @@
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Dependencies
+node_modules/
+
+# Next.js
+.next/
+out/
+build/
+next-env.d.ts
+*.tsbuildinfo
+
+# Database backups
+backups/
+*.dump
+*.backup
+
+# Operating system
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+logs/
+
+# IDE
+.vscode/
+.idea/
+
+# Credentials and secrets
+credentials/
+secrets/
+*.pem
+*.key
+*.p12
+
+# Test coverage
+coverage/
+
+# Vercel
+.vercel/

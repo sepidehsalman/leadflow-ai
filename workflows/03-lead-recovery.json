@@ -1,0 +1,343 @@
+{
+  "name": "WF-03 — Automated Lead Recovery & Retry",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "8ba401d3-9046-4431-b817-a04c2853ef5d",
+      "name": "When clicking ‘Execute workflow’"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT *,\n    CASE\n        WHEN ai_qualification_status IN ('pending', 'failed')\n            THEN 'ai_retry'\n        WHEN ai_qualification_status = 'completed'\n            AND hubspot_sync_status IN ('pending', 'failed')\n            THEN 'crm_retry'\n    END AS recovery_type\nFROM leads\nWHERE idempotency_key IS NOT NULL\n    AND idempotency_key = 'lead-test-024'\n    AND idempotency_key <> ''\n    AND consent = TRUE\n    AND (\n        (\n            ai_qualification_status IN ('pending', 'failed')\n            AND ai_qualification_attempts < 3\n            AND (\n                ai_last_attempt_at IS NULL\n                OR ai_last_attempt_at <= NOW() - INTERVAL '15 minutes'\n            )\n        )\n        OR\n        (\n            ai_qualification_status = 'completed'\n            AND hubspot_sync_status IN ('pending', 'failed')\n            AND hubspot_sync_attempts < 3\n            AND (\n                hubspot_last_attempt_at IS NULL\n                OR hubspot_last_attempt_at <= NOW() - INTERVAL '15 minutes'\n            )\n        )\n    )\nORDER BY created_at ASC\nLIMIT 10;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        224,
+        0
+      ],
+      "id": "349b4053-706f-4938-a683-2bf29187fc93",
+      "name": "Postgres — Find Recoverable Leads"
+    },
+    {
+      "parameters": {
+        "options": {
+          "reset": false
+        }
+      },
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        448,
+        0
+      ],
+      "id": "7c1202ae-fff4-4a91-a656-ed636421f0c8",
+      "name": "Loop Over Items"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 4
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.recovery_type }}",
+                    "rightValue": "ai_retry",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "8605ffc4-3562-4893-91ab-fa210f08e7e1"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "AI Recovery"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 4
+                },
+                "conditions": [
+                  {
+                    "id": "9695b500-e4e5-406f-85ca-a09f114adc90",
+                    "leftValue": "={{ $json.recovery_type }}",
+                    "rightValue": "crm_retry",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "CRM Recovery"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.5,
+      "position": [
+        736,
+        16
+      ],
+      "id": "dacc02a5-a418-4be0-add0-695d03cf1526",
+      "name": "Switch — Recovery Type"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "",
+          "mode": "list"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        1520,
+        128
+      ],
+      "id": "2ba90d9e-88d5-453a-95b6-adf8a0139f1c",
+      "name": "Call WF-02 — Retry AI Qualification"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE leads\nSET\n    hubspot_sync_status = 'processing',\n    hubspot_sync_attempts = hubspot_sync_attempts + 1,\n    hubspot_last_attempt_at = NOW(),\n    hubspot_sync_error = NULL,\n    updated_at = NOW()\nWHERE id = $1::uuid\n    AND ai_qualification_status = 'completed'\n    AND hubspot_sync_status IN ('pending', 'failed')\n    AND hubspot_sync_attempts < 3\nRETURNING *;",
+        "options": {
+          "queryReplacement": "={{ [$json.id] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        1024,
+        -128
+      ],
+      "id": "89af2451-3257-4581-b1ff-35d30bbc68f8",
+      "name": "Postgres — Mark CRM Retry Processing"
+    },
+    {
+      "parameters": {
+        "authentication": "appToken",
+        "email": "={{ $json.email }}",
+        "additionalFields": {
+          "companyName": "={{ $json.company }}",
+          "customPropertiesUi": {
+            "customPropertiesValues": [
+              {
+                "property": "ai_lead_score",
+                "value": "={{ $json.lead_score }}"
+              }
+            ]
+          },
+          "firstName": "={{ $json.full_name.split(' ')[0] }}",
+          "lastName": "={{ $json.full_name.split(' ').slice(1).join(' ') }}",
+          "phoneNumber": "={{ $json.phone }}"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.hubspot",
+      "typeVersion": 2.3,
+      "position": [
+        1280,
+        -144
+      ],
+      "id": "0c085db1-770c-4d03-99a3-c413fce4c708",
+      "name": "HubSpot — Retry Contact Sync",
+      "retryOnFail": false,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE leads\nSET\n    hubspot_contact_id = $1,\n    hubspot_sync_status = 'synced',\n    hubspot_sync_error = NULL,\n    updated_at = NOW()\nWHERE id = $2::uuid\nRETURNING *;",
+        "options": {
+          "queryReplacement": "={{ [   String($json.vid),   $(\"Postgres — Mark CRM Retry Processing\").item.json.id ] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        1520,
+        -512
+      ],
+      "id": "1c474938-6087-43e9-871a-5e160f0fdc72",
+      "name": "Postgres — Save CRM Retry Result"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE leads\nSET\n    hubspot_sync_status = 'failed',\n    hubspot_sync_error = $1,\n    updated_at = NOW()\nWHERE id = $2::uuid\nRETURNING *;",
+        "options": {
+          "queryReplacement": "={{ [   \"HubSpot contact synchronization retry failed\",   $(\"Postgres — Mark CRM Retry Processing\").item.json.id ] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        1904,
+        -384
+      ],
+      "id": "e1fb88a3-d7e9-4494-94f3-0896624f103c",
+      "name": "Postgres — Save CRM Retry Failure"
+    }
+  ],
+  "connections": {
+    "When clicking ‘Execute workflow’": {
+      "main": [
+        [
+          {
+            "node": "Postgres — Find Recoverable Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Postgres — Find Recoverable Leads": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over Items": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Switch — Recovery Type",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch — Recovery Type": {
+      "main": [
+        [
+          {
+            "node": "Call WF-02 — Retry AI Qualification",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Postgres — Mark CRM Retry Processing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call WF-02 — Retry AI Qualification": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Postgres — Mark CRM Retry Processing": {
+      "main": [
+        [
+          {
+            "node": "HubSpot — Retry Contact Sync",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HubSpot — Retry Contact Sync": {
+      "main": [
+        [
+          {
+            "node": "Postgres — Save CRM Retry Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Postgres — Save CRM Retry Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Postgres — Save CRM Retry Failure": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Postgres — Save CRM Retry Result": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "active": false,
+  "pinData": {}
+}

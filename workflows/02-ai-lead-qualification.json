@@ -1,0 +1,330 @@
+{
+  "name": "WF-02 — AI Lead Qualification",
+  "nodes": [
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        -160,
+        -48
+      ],
+      "id": "a4a6d9da-7ed7-4752-9c02-cfbdd5212795",
+      "name": "When Executed by Another Workflow"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ ({\n  contents: [\n    {\n      role: \"user\",\n      parts: [\n        {\n          text: `You are an expert B2B sales lead qualification analyst.\n\nAnalyze the following lead for a business offering lead generation, marketing automation, and AI-powered workflow solutions.\n\nLEAD INFORMATION:\nName: ${$json.full_name}\nEmail: ${$json.email}\nCompany: ${$json.company || \"Not provided\"}\nPhone: ${$json.phone || \"Not provided\"}\nSource: ${$json.source || \"Unknown\"}\nEnquiry: ${$json.message || \"No message provided\"}\n\nSCORING RULES:\n\n1. Buying intent (0-30):\nEvaluate how clearly the prospect expresses a need or intention to purchase.\n\n2. Budget signals (0-25):\nEvaluate evidence of budget availability or willingness to invest.\nDo not assume that an advertising budget is the same as a budget for our services.\n\n3. Business fit (0-20):\nEvaluate how closely the enquiry matches lead generation, marketing automation, and AI workflow solutions.\n\n4. Urgency (0-15):\nEvaluate explicit deadlines, immediate needs, or time-sensitive requirements.\nDo not invent urgency.\n\n5. Message quality (0-10):\nEvaluate clarity, specificity, and usefulness of the enquiry.\n\nThe final lead_score MUST equal the sum of the five individual scores.\n\nCATEGORY RULES:\nHot: 75-100\nWarm: 40-74\nCold: 0-39\n\nDo not invent facts. Base your reasoning only on the supplied information. If information is missing, score conservatively.\n\nReturn a concise summary, evidence-based reasoning, and one practical recommended next action.`\n        }\n      ]\n    }\n  ],\n  generationConfig: {\n    temperature: 0.2,\n    responseMimeType: \"application/json\",\n    responseSchema: {\n      type: \"OBJECT\",\n      properties: {\n        lead_score: { type: \"INTEGER\" },\n        lead_category: {\n          type: \"STRING\",\n          enum: [\"Hot\", \"Warm\", \"Cold\"]\n        },\n        score_breakdown: {\n          type: \"OBJECT\",\n          properties: {\n            buying_intent: { type: \"INTEGER\" },\n            budget_signals: { type: \"INTEGER\" },\n            business_fit: { type: \"INTEGER\" },\n            urgency: { type: \"INTEGER\" },\n            message_quality: { type: \"INTEGER\" }\n          },\n          required: [\n            \"buying_intent\",\n            \"budget_signals\",\n            \"business_fit\",\n            \"urgency\",\n            \"message_quality\"\n          ]\n        },\n        ai_summary: { type: \"STRING\" },\n        ai_reasoning: { type: \"STRING\" },\n        recommended_action: { type: \"STRING\" }\n      },\n      required: [\n        \"lead_score\",\n        \"lead_category\",\n        \"score_breakdown\",\n        \"ai_summary\",\n        \"ai_reasoning\",\n        \"recommended_action\"\n      ]\n    }\n  }\n}) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        240,
+        -16
+      ],
+      "id": "6dbe89ed-c742-4772-b9ce-85cdb847f887",
+      "name": "Gemini — Qualify Lead",
+      "retryOnFail": true,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const rawText = $json.candidates?.[0]?.content?.parts?.[0]?.text;\n\nif (!rawText) {\n  throw new Error(\"Gemini returned an empty response.\");\n}\n\nlet result;\n\ntry {\n  result = JSON.parse(rawText);\n} catch (error) {\n  throw new Error(\"Gemini returned invalid JSON: \" + rawText);\n}\n\n// Validate the score\nif (\n  !Number.isInteger(result.lead_score) ||\n  result.lead_score < 0 ||\n  result.lead_score > 100\n) {\n  throw new Error(\"Invalid lead score.\");\n}\n\n// Validate the category\nconst expectedCategory =\n  result.lead_score >= 75 ? \"Hot\" :\n  result.lead_score >= 40 ? \"Warm\" : \"Cold\";\n\nif (result.lead_category !== expectedCategory) {\n  throw new Error(\"Lead category does not match the score.\");\n}\n\n// Validate score breakdown\nconst breakdown = result.score_breakdown;\n\nif (!breakdown) {\n  throw new Error(\"Missing score breakdown.\");\n}\n\nconst total =\n  breakdown.buying_intent +\n  breakdown.budget_signals +\n  breakdown.business_fit +\n  breakdown.urgency +\n  breakdown.message_quality;\n\nif (total !== result.lead_score) {\n  throw new Error(\"Score breakdown does not equal total score.\");\n}\n\nreturn {\n  json: result\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        432,
+        -400
+      ],
+      "id": "785df04d-29ba-4929-ac63-bd116ce928f7",
+      "name": "Parse & Validate AI Result",
+      "retryOnFail": true,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Add a new field called 'myNewField' to the JSON of the item\n// Get the original lead from the temporary Webhook\nconst lead = $(\"When Executed by Another Workflow\").first().json;\n\n// Get the AI qualification result\nconst ai = $json;\n\nreturn {\n  json: {\n    id: lead.id,\n    full_name: lead.full_name,\n    email: lead.email,\n    company: lead.company,\n    phone: lead.phone,\n    source: lead.source,\n    message: lead.message,\n    status: lead.status,\n\n    lead_score: ai.lead_score,\n    lead_category: ai.lead_category,\n    score_breakdown: ai.score_breakdown,\n    ai_summary: ai.ai_summary,\n    ai_reasoning: ai.ai_reasoning,\n    recommended_action: ai.recommended_action\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        -512
+      ],
+      "id": "8e5193af-08d4-47d1-83ac-a07e4fbcb6b0",
+      "name": "Combine Lead + AI Result"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE leads\nSET\n    lead_score = $1,\n    lead_category = $2,\n    score_breakdown = $3::jsonb,\n    ai_summary = $4,\n    ai_reasoning = $5,\n    recommended_action = $6,\n    ai_qualification_status = 'completed',\n    ai_qualification_error = NULL,\n    status = 'qualified',\n    updated_at = NOW()\nWHERE id = $7::uuid\nRETURNING *;",
+        "options": {
+          "queryReplacement": "={{ [\n  $json.lead_score,\n  $json.lead_category,\n  JSON.stringify($json.score_breakdown),\n  $json.ai_summary,\n  $json.ai_reasoning,\n  $json.recommended_action,\n  $json.id\n] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        816,
+        -160
+      ],
+      "id": "7c09204e-f13a-4487-8849-46d48b0bbd94",
+      "name": "Postgres — Save AI Qualification"
+    },
+    {
+      "parameters": {
+        "authentication": "appToken",
+        "email": "={{ $json.email }}",
+        "additionalFields": {
+          "companyName": "={{ $json.company }}",
+          "customPropertiesUi": {
+            "customPropertiesValues": [
+              {
+                "property": "ai_lead_score",
+                "value": "={{ $json.lead_score }}"
+              }
+            ]
+          },
+          "firstName": "={{ $json.full_name.split(' ')[0] }}",
+          "lastName": "={{ $json.full_name.split(' ').slice(1).join(' ') }}",
+          "phoneNumber": "={{ $json.phone }}"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.hubspot",
+      "typeVersion": 2.3,
+      "position": [
+        1120,
+        -320
+      ],
+      "id": "ffaa8e1b-6682-4c73-a447-4e1712734e2c",
+      "name": "HubSpot — Sync Lead Contact",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE leads\nSET\n    hubspot_contact_id = $1,\n    hubspot_sync_status = 'synced',\n    hubspot_sync_error = NULL,\n    updated_at = NOW()\nWHERE id = $2::uuid\nRETURNING *;",
+        "options": {
+          "queryReplacement": "={{ [\n  String($json.vid),\n  $(\"Postgres — Mark CRM Processing\").item.json.id\n] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        1440,
+        -432
+      ],
+      "id": "3d577fff-1bce-415f-bff0-c08e95a2c856",
+      "name": "Postgres — Save CRM Sync Result"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE leads\nSET\n    hubspot_sync_status = 'failed',\n    hubspot_sync_error = $1,\n    updated_at = NOW()\nWHERE id = $2::uuid\nRETURNING *;",
+        "options": {
+          "queryReplacement": "={{ [\n  \"HubSpot contact synchronization failed\",\n  $(\"Postgres — Mark CRM Processing\").item.json.id\n] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        1440,
+        -208
+      ],
+      "id": "fb112c1c-d3cf-47fd-a70c-46c18c0a8469",
+      "name": "Postgres — Save CRM Sync Failure"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE leads\nSET\n    ai_qualification_status = 'processing',\n    ai_qualification_attempts = ai_qualification_attempts + 1,\n    ai_qualification_error = NULL,\n    ai_last_attempt_at = NOW(),\n    updated_at = NOW()\nWHERE id = $1::uuid\nRETURNING *;",
+        "options": {
+          "queryReplacement": "={{ [   $json.id ] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        32,
+        -16
+      ],
+      "id": "daf5b0ba-bf3d-4f6f-8687-ab894fc0d421",
+      "name": "Postgres — Mark AI Processing"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE leads\nSET\n    ai_qualification_status = 'failed',\n    ai_qualification_error = $1,\n    updated_at = NOW()\nWHERE id = $2::uuid\nRETURNING *;",
+        "options": {
+          "queryReplacement": "={{ [   \"AI qualification failed: API request or response validation error\",   $(\"When Executed by Another Workflow\").item.json.id ] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        864,
+        144
+      ],
+      "id": "dadc0d24-72f3-4151-9ab3-60eb8e68f284",
+      "name": "Postgres — Save AI Failure"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE leads\nSET\n    hubspot_sync_status = 'processing',\n    hubspot_sync_attempts = hubspot_sync_attempts + 1,\n    hubspot_last_attempt_at = NOW(),\n    hubspot_sync_error = NULL,\n    updated_at = NOW()\nWHERE id = $1::uuid\nRETURNING *;",
+        "options": {
+          "queryReplacement": "={{ [$json.id] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        976,
+        -192
+      ],
+      "id": "213c43d6-b911-4283-ace7-bc255fff556d",
+      "name": "Postgres — Mark CRM Processing"
+    }
+  ],
+  "connections": {
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Postgres — Mark AI Processing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini — Qualify Lead": {
+      "main": [
+        [
+          {
+            "node": "Parse & Validate AI Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Postgres — Save AI Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse & Validate AI Result": {
+      "main": [
+        [
+          {
+            "node": "Combine Lead + AI Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Postgres — Save AI Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Combine Lead + AI Result": {
+      "main": [
+        [
+          {
+            "node": "Postgres — Save AI Qualification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Postgres — Save AI Qualification": {
+      "main": [
+        [
+          {
+            "node": "Postgres — Mark CRM Processing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HubSpot — Sync Lead Contact": {
+      "main": [
+        [
+          {
+            "node": "Postgres — Save CRM Sync Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Postgres — Save CRM Sync Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Postgres — Mark AI Processing": {
+      "main": [
+        [
+          {
+            "node": "Gemini — Qualify Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Postgres — Mark CRM Processing": {
+      "main": [
+        [
+          {
+            "node": "HubSpot — Sync Lead Contact",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "active": false,
+  "pinData": {}
+}

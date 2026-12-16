@@ -1,0 +1,293 @@
+{
+  "name": "WF-01 - Lead Intake & Validation",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lead-intake",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        0
+      ],
+      "id": "c5788dde-97d4-4aa3-adf9-980c2ae0b8f0",
+      "name": "Webhook",
+      "webhookId": "3262037e-6b26-4714-be42-396ca015a0c0"
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst body = $json.body ?? $json;\n\n// Normalize incoming lead data\nconst fullName = String(body.full_name ?? \"\").trim();\nconst email = String(body.email ?? \"\").trim().toLowerCase();\nconst company = String(body.company ?? \"\").trim();\nconst phone = String(body.phone ?? \"\").trim();\nconst source = String(body.source ?? \"unknown\").trim();\nconst message = String(body.message ?? \"\").trim();\nconst consent = body.consent === true;\nconst idempotencyKey = String(body.idempotency_key ?? \"\").trim();\n// Validate required fields\nconst errors = [];\n\nif (!fullName) {\n  errors.push(\"Full name is required\");\n}\n\nif (!email) {\n  errors.push(\"Email is required\");\n} else if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {\n  errors.push(\"Email address is invalid\");\n}\n\nif (!idempotencyKey) {\n  errors.push(\"Idempotency key is required\");\n}\nif (!consent) {\n  errors.push(\"Consent is required\");\n}\n\n// Return structured data\nreturn [\n  {\n    json: {\n      valid: errors.length === 0,\n      errors,\n      lead: {\n        idempotency_key: idempotencyKey,\n        full_name: fullName,\n        email,\n        company,\n        phone,\n        source,\n        message,\n        consent\n      }\n    }\n  }\n];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ],
+      "id": "c3d8e027-9122-4012-8167-e3f6f6ec6496",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "66248baa-853c-499b-a04e-8c4be60fae01",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        448,
+        0
+      ],
+      "id": "cfcf52f3-712f-4240-b0eb-5775efb88751",
+      "name": "If"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({\n  success: false,\n  message: \"Lead validation failed\",\n  error: \"VALIDATION_FAILED\",\n  errors: $json.errors\n}) }}",
+        "options": {
+          "responseCode": 400
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        752,
+        192
+      ],
+      "id": "c729e0ef-3570-42a5-8a79-dbb62fdae8da",
+      "name": "Respond to Webhook1"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH inserted AS (\n    INSERT INTO leads (\n        idempotency_key,\n        full_name,\n        email,\n        company,\n        phone,\n        source,\n        message,\n        consent\n    )\n    VALUES ($1, $2, $3, $4, $5, $6, $7, $8)\n\n    ON CONFLICT (idempotency_key)\n    WHERE idempotency_key IS NOT NULL\n    DO NOTHING\n\n    RETURNING *\n)\n\nSELECT\n    inserted.*,\n    TRUE AS is_new\nFROM inserted\n\nUNION ALL\n\nSELECT\n    existing.*,\n    FALSE AS is_new\nFROM leads AS existing\nWHERE existing.idempotency_key = $1\n  AND NOT EXISTS (SELECT 1 FROM inserted)\n\nLIMIT 1;",
+        "options": {
+          "queryReplacement": "={{ [\n  $json.lead.idempotency_key,\n  $json.lead.full_name,\n  $json.lead.email,\n  $json.lead.company,\n  $json.lead.phone,\n  $json.lead.source,\n  $json.lead.message,\n  $json.lead.consent\n] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        672,
+        -96
+      ],
+      "id": "1a5f1fcd-1be5-4200-8d8b-ecf2cce391cb",
+      "name": "Execute a SQL query",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({\n  success: false,\n  message: \"Unable to save lead. Please try again later.\",\n  error: \"DATABASE_OPERATION_FAILED\"\n}) }}",
+        "options": {
+          "responseCode": 500
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        896,
+        16
+      ],
+      "id": "57179b6e-c138-4730-a047-582b2b0d7121",
+      "name": "Respond - Database Error"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "",
+          "mode": "list"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        1152,
+        -368
+      ],
+      "id": "09246a20-383b-4ff0-962e-4e9bdc8d985d",
+      "name": "Call 'WF-02 — AI Lead Qualification'"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "048ceefa-1332-41a0-b51b-d12b6b0a7b6b",
+              "leftValue": "={{ $json.is_new }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        896,
+        -192
+      ],
+      "id": "1e043160-a90b-463a-a4cf-0577203c0049",
+      "name": "If1"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({\n  success: true,\n  message: $json.ai_qualification_status === \"failed\"\n    ? \"Lead saved, but AI qualification failed\"\n    : $json.ai_qualification_status === \"completed\"\n      ? \"Lead received and processed successfully\"\n      : \"Lead saved; AI qualification is incomplete\",\n  is_new: $(\"Execute a SQL query\").item.json.is_new,\n  lead: {\n    id: $json.id,\n    full_name: $json.full_name,\n    email: $json.email,\n    company: $json.company,\n    source: $json.source,\n    status: $json.status,\n    lead_score: $json.lead_score,\n    lead_category: $json.lead_category,\n    ai_summary: $json.ai_summary,\n    recommended_action: $json.recommended_action,\n    ai_qualification_status: $json.ai_qualification_status,\n    ai_qualification_attempts: $json.ai_qualification_attempts,\n    hubspot_contact_id: $json.hubspot_contact_id,\n    hubspot_sync_status: $json.hubspot_sync_status,\n    created_at: $json.created_at\n  }\n}) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1360,
+        -176
+      ],
+      "id": "d12d8607-e993-4848-8476-e43b4b854839",
+      "name": "Respond to Webhook2"
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "Execute a SQL query",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond to Webhook1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute a SQL query": {
+      "main": [
+        [
+          {
+            "node": "If1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond - Database Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If1": {
+      "main": [
+        [
+          {
+            "node": "Call 'WF-02 — AI Lead Qualification'",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond to Webhook2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call 'WF-02 — AI Lead Qualification'": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "active": false,
+  "pinData": {}
+}

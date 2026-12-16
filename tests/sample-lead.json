@@ -1,0 +1,10 @@
+{
+  "idempotency_key": "lead-test-001",
+  "full_name": "John Smith",
+  "email": "john.smith@example.com",
+  "company": "Smith Construction",
+  "phone": "+15551234567",
+  "source": "website",
+  "message": "We are a construction company looking for help generating more qualified renovation leads. We currently spend around $3000 per month on advertising.",
+  "consent": true
+}
